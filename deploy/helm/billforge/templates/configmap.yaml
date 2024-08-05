@@ -1,0 +1,26 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "billforge.fullname" . }}
+  labels:
+    {{- include "billforge.labels" . | nindent 4 }}
+data:
+  SPRING_PROFILES_ACTIVE: {{ .Values.config.springProfilesActive | quote }}
+  JAVA_OPTS: {{ .Values.config.javaOpts | quote }}
+  REDIS_HOST: {{ .Values.config.redisHost | quote }}
+  REDIS_PORT: {{ .Values.config.redisPort | quote }}
+  MAIL_HOST: {{ .Values.config.mailHost | quote }}
+  MAIL_PORT: {{ .Values.config.mailPort | quote }}
+  MAIL_FROM_ADDRESS: {{ .Values.config.mailFromAddress | quote }}
+  JWT_EXPIRATION: {{ .Values.config.jwtExpiration | quote }}
+  JWT_REFRESH_EXPIRATION: {{ .Values.config.jwtRefreshExpiration | quote }}
+  JWT_REFRESH_ISSUER: {{ .Values.config.jwtRefreshIssuer | quote }}
+  JWT_REFRESH_AUDIENCE: {{ .Values.config.jwtRefreshAudience | quote }}
+  CORS_ALLOWED_ORIGINS: {{ .Values.config.corsAllowedOrigins | quote }}
+  FRONTEND_URL: {{ .Values.config.frontendUrl | quote }}
+  COOKIE_SECURE: {{ .Values.config.cookieSecure | quote }}
+  TRUSTED_PROXIES: {{ .Values.config.trustedProxies | quote }}
+  TENANT_MIGRATE_ON_STARTUP: {{ .Values.config.tenantMigrateOnStartup | quote }}
+  SUPERADMIN_BOOTSTRAP_ENABLED: {{ .Values.config.superAdminBootstrapEnabled | quote }}
+  SUPERADMIN_EMAIL: {{ .Values.config.superAdminEmail | quote }}
+  SUPERADMIN_NAME: {{ .Values.config.superAdminName | quote }}

@@ -1,0 +1,13 @@
+apiVersion: v2
+name: billforge
+description: Billforge multi-tenant billing platform (application only; PostgreSQL and Redis are external)
+type: application
+version: 0.1.0
+appVersion: "0.0.1"
+kubeVersion: ">=1.25.0-0"
+keywords:
+  - billing
+  - saas
+  - multi-tenant
+sources:
+  - https://github.com/Dan1el71/billforge
