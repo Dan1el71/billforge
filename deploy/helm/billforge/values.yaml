@@ -1,0 +1,123 @@
+# Billforge Helm values.
+#
+# The chart deploys the application only. PostgreSQL, Redis and SMTP are
+# external services. Credentials are referenced from an existing Kubernetes
+# Secret; this chart never writes secrets into the release ConfigMap.
+
+nameOverride: ""
+fullnameOverride: ""
+
+replicaCount: 2
+
+image:
+  repository: billforge
+  # Defaults to .Chart.AppVersion when empty.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+service:
+  type: ClusterIP
+  port: 8080
+  annotations: {}
+
+# Existing Secret with the credential keys documented in README.md.
+# Set to "" only if every required variable is supplied through envFrom/extraEnv.
+existingSecret: billforge-secrets
+
+# Non-sensitive runtime configuration rendered into a ConfigMap.
+config:
+  springProfilesActive: prod
+  javaOpts: "-XX:MaxRAMPercentage=75 -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError"
+  redisHost: redis
+  redisPort: "6379"
+  mailHost: smtp
+  mailPort: "587"
+  mailFromAddress: no-reply@billforge.local
+  jwtExpiration: "900000"
+  jwtRefreshExpiration: "604800000"
+  jwtRefreshIssuer: billforge
+  jwtRefreshAudience: billforge-web
+  corsAllowedOrigins: https://app.example.com
+  frontendUrl: https://app.example.com
+  cookieSecure: "true"
+  trustedProxies: ""
+  tenantMigrateOnStartup: "true"
+  superAdminBootstrapEnabled: "false"
+  superAdminEmail: ""
+  superAdminName: Platform Administrator
+
+# Extra environment variables (list of name/value or name/valueFrom).
+extraEnv: []
+
+# Optional PodDisruptionBudget.
+podDisruptionBudget:
+  enabled: false
+  minAvailable: 1
+
+# Optional HorizontalPodAutoscaler (autoscaling/v2). Requires metrics-server.
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: null
+  behavior: {}
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi
+
+probes:
+  liveness:
+    path: /actuator/health
+    initialDelaySeconds: 30
+    periodSeconds: 15
+    timeoutSeconds: 5
+    failureThreshold: 3
+  readiness:
+    path: /actuator/health
+    initialDelaySeconds: 20
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  startup:
+    path: /actuator/health
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 30
+
+terminationGracePeriodSeconds: 30
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []

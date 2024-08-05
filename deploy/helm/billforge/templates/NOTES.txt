@@ -1,0 +1,11 @@
+Billforge has been installed as {{ include "billforge.fullname" . }} in namespace {{ .Release.Namespace }}.
+
+1. The Deployment reads credentials from Secret "{{ .Values.existingSecret }}" and
+   non-secret settings from ConfigMap "{{ include "billforge.fullname" . }}".
+2. Actuator health is exposed on port {{ .Values.service.port }}/actuator/health.
+3. Run the tenant provisioning runbook before creating the first tenant:
+   docs/13-operations/runbook.md
+4. This chart does not deploy PostgreSQL, Redis, SMTP or an ingress controller.
+
+Check rollout:
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ include "billforge.fullname" . }}
