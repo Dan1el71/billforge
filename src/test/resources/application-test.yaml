@@ -1,0 +1,122 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# application-test.yaml
+# Test profile. PostgreSQL 16 and Redis 7 are supplied by Testcontainers
+# (see com.billforge.support.TestContainersInitializer), so nothing here
+# depends on localhost services.
+#
+# ACTIVATE: @ActiveProfiles("test") on test classes.
+# Docker is required for @SpringBootTest integration tests. Pure unit tests
+# (Mockito / ArchUnit) do not start a Spring context and need no Docker.
+#
+# Flyway public migrations run automatically on context load.
+# Tenant schema migrations are run per test via TestSchemaHelper.
+# ─────────────────────────────────────────────────────────────────────────────
+
+spring:
+
+  # Datasource coordinates are injected at runtime by TestContainersInitializer.
+
+  # ── JPA ──────────────────────────────────────────────────────────────────────
+  jpa:
+    hibernate:
+      ddl-auto: none                  # Flyway manages schema - never let Hibernate touch it
+    show-sql: true
+    properties:
+      hibernate:
+        format_sql: true
+        multiTenancy: SCHEMA
+
+  # ── Flyway ───────────────────────────────────────────────────────────────────
+  # Public schema migrations run on startup via FlywayConfig bean.
+  # Tenant migrations run programmatically via TenantFlywayMigrationService.
+  flyway:
+    enabled: false                    # Disabled - FlywayConfig bean handles it
+
+  # ── Redis ─────────────────────────────────────────────────────────────────────
+  # Host/port are injected by TestContainersInitializer.
+  data:
+    redis:
+      timeout: 2000ms
+
+  cache:
+    type: redis
+
+  # ── Mail ─────────────────────────────────────────────────────────────────────
+  # Disabled - NotificationService is @Async so failures are swallowed.
+  # Mocked at service level via @MockBean in individual tests.
+  mail:
+    host: localhost
+    port: 1025
+    username: test@billforge.local
+    password: test
+    properties:
+      mail:
+        smtp:
+          auth: false
+          starttls:
+            enable: false
+
+  # ── Quartz ───────────────────────────────────────────────────────────────────
+  # In-memory mode for tests - no QRTZ_* tables needed in test schema.
+  # Jobs are tested by calling execute() directly, not via scheduler trigger.
+  quartz:
+    job-store-type: memory
+    properties:
+      org:
+        quartz:
+          scheduler:
+            instanceName: TestScheduler
+          threadPool:
+            threadCount: 1
+
+# ── JWT ──────────────────────────────────────────────────────────────────────
+jwt:
+  secret: 404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970
+  expiration: 900000              # 15 minutes - short for tests
+  refresh-expiration: 3600000     # 1 hour
+  issuer: billforge-test
+  audience: billforge-tests
+
+# ── Stripe ─────────────────────────────────────────────────────────────────
+# Fake keys - Stripe SDK is mocked in all payment tests via @MockBean.
+stripe:
+  publishable-key: pk_test_FAKE_KEY_FOR_TESTS
+  secret-key: FAKE_SECRET_FOR_TESTS
+  webhook-secret: FAKE_WEBHOOK_SECRET
+  currency: USD
+
+# ── App settings ─────────────────────────────────────────────────────────────
+app:
+  tenancy:
+    default-schema: test_default
+  cookie:
+    secure: false                   # HTTP is fine in tests - no HTTPS required
+  mail:
+    from-address: test@billforge-test.local
+    from-name: BILLFORGE Test
+  frontend-url: http://localhost:3000
+  auth:
+    rate-limit:
+      max-attempts: 100             # Effectively disabled - tests shouldn't hit rate limits
+      window-minutes: 60
+  superadmin:
+    bootstrap:
+      enabled: false
+
+# ── Logging ──────────────────────────────────────────────────────────────────
+logging:
+  level:
+    root: WARN
+    com.billforge: DEBUG
+    org.hibernate.SQL: DEBUG
+    org.hibernate.orm.jdbc.bind: TRACE    # Shows bind parameters in SQL
+    org.flywaydb: INFO
+
+# ── Swagger ──────────────────────────────────────────────────────────────────
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+cors:
+  allowed-origins: http://localhost:3000
