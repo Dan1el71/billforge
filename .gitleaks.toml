@@ -1,0 +1,18 @@
+# Gitleaks configuration.
+#
+# Test fixtures, documentation examples and the Compose template intentionally
+# contain fake credentials (FAKE_SECRET_FOR_TESTS, change-me, example JWT keys).
+# Real secrets must never be committed; the allowlist is limited to those files.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Known fake credentials in tests, docs and environment templates"
+paths = [
+  '''src/test/resources/application-test.yaml''',
+  '''src/test/java/.*''',
+  '''\.env\.example''',
+  '''README(\.es)?\.md''',
+  '''docs/.*\.md''',
+  '''docker-compose\.yml''',
+]
