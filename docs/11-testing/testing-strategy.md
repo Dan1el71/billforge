@@ -1,0 +1,164 @@
+---
+version: 0.2
+date: 2024-12-04
+author: Engineering Team
+status: Implemented - hardening in progress
+tags:
+  - testing
+  - testcontainers
+  - jacoco
+  - archunit
+  - ci
+---
+
+# Testing Strategy
+
+## Purpose and current state
+
+This document describes how Billforge is tested today, not an aspirational target. The project
+is in a pre-production hardening pass; the test suite is being rebuilt and some classes are
+still disabled or incomplete.
+
+**Test location:** `src/test/java/com/billforge/`
+
+What is true in this revision:
+
+- Unit tests use JUnit 5 and Mockito. Tests that need no Spring context run without Docker.
+- Spring integration tests use **Testcontainers** with PostgreSQL 16 and Redis 7. They require
+  a Docker daemon and run in CI.
+- `MultiTenancyIntegrationTest` queries real repositories in two schemas and asserts that data
+  is invisible across tenants. It no longer ends with `assertTrue(true)`.
+- `ProrationServiceTest` is enabled again and covers charge calculation, credits, Stripe's
+  minimum and preview output.
+- `JwtAuthenticationFilterTest` covers request-context cleanup on the tenant path, the
+  super-admin path, token-less requests and revoked tokens.
+- `BusinessInvoiceServiceTest` is still `@Disabled`; `SubscriptionServiceTest` is empty and does
+  not count as coverage.
+- Signed webhook, replay, RBAC and cross-tenant API tests are still pending.
+- No full-suite coverage percentage is claimed. JaCoCo publishes a report in CI and enforces a
+  conservative ratchet of 22% line / 10% branch while the suite is being completed.
+
+## Test levels
+
+### Unit tests (no Docker)
+
+Use JUnit 5 + Mockito for pure calculations and request-scoped infrastructure. Examples:
+
+- `com.billforge.billing.ProrationServiceTest`
+- `com.billforge.auth.JwtAuthenticationFilterTest`
+- `com.billforge.billing.UsageOverageServiceTest`
+- `com.billforge.auth.SignupServiceTest` (signup slug derivation and empty-local-part fallback)
+- `com.billforge.tenant.QuartzProductionSchemaTest` (public QRTZ_ migration and prod profile)
+- `com.billforge.app.config.CookieConfigurationTest` (Secure cookie defaults per profile)
+
+Run a single class without starting a Spring context:
+
+```bash
+MAVEN_OPTS="-Xmx512m" ./mvnw -o -B -Dtest=ProrationServiceTest test
+```
+
+### Spring integration tests (Testcontainers)
+
+`TestContainersInitializer` is registered in `src/test/resources/META-INF/spring.factories`.
+It starts one PostgreSQL 16 container and one Redis 7 container per JVM and injects their
+coordinates as high-priority properties. `application-test.yaml` therefore contains no
+`localhost` database or Redis coordinates.
+
+Requirements:
+
+- Docker (or a compatible container runtime) available to the test JVM.
+- The PostgreSQL and Redis images `postgres:16-alpine` and `redis:7-alpine`.
+
+The integration suite includes:
+
+- `MultiTenancyIntegrationTest` - repository-level isolation between two tenant schemas.
+- `InvoiceServiceTest`, `PaymentServiceTest`, `CustomerServiceTest`,
+  `TenantFlywayMigrationServiceTest`.
+- `BillingFlowIntegrationTest`, `WebhookIntegrationTest`.
+- `BillforgeApplicationTests` - context load.
+- `ArchitectureRulesTest` - currently a context/bean smoke test, not yet a full ArchUnit rule
+  set. ArchUnit is a declared dependency so the real rules can replace it without new
+  infrastructure.
+
+Each Spring integration test creates its own `test_schema_<random>` schema through
+`TestSchemaHelper` and drops it in `@AfterEach`.
+
+### Architecture tests
+
+`com.tngtech.archunit:archunit-junit5` is available. The target is to enforce:
+
+- controllers do not depend directly on repositories;
+- repositories do not depend on services or controllers;
+- shared code does not depend on controllers;
+- entities stay in entity packages.
+
+The current `ArchitectureRulesTest` does **not** enforce these rules yet. Do not treat it as
+architecture verification until the ArchUnit rules are added.
+
+## Test data
+
+- `TestSchemaHelper` creates and drops isolated schemas and sets/clears `TenantContext`.
+- `TestDataBuilder` builds users, subscriptions and plans inside the active schema.
+- Public-schema plans (`FREE`, `PRO`, `ENTERPRISE`) are seeded by Flyway and visible from any
+  tenant schema.
+
+## Coverage policy
+
+JaCoCo runs during `verify` and publishes:
+
+- HTML: `target/site/jacoco/index.html`
+- XML: `target/site/jacoco/jacoco.xml`
+
+The current enforcement floor is intentionally low:
+
+| Counter | Minimum |
+|---------|---------|
+| LINE | 22% |
+| BRANCH | 10% |
+
+This is a ratchet, not a quality target. Raise it only after the full Testcontainers suite has
+run and the measured report has been reviewed. The previously documented "82% coverage" was
+not backed by a report and has been removed.
+
+## CI execution
+
+`.github/workflows/ci.yml` runs:
+
+1. Maven build and tests with Testcontainers.
+2. JaCoCo report and threshold check.
+3. Spotless style check.
+4. Trivy filesystem/configuration scan.
+5. Gitleaks secret scan.
+6. A naming guard that rejects the legacy project/database names.
+
+The workflow does not deploy anything.
+
+## Known gaps
+
+| Gap | Impact |
+|-----|--------|
+| `BusinessInvoiceServiceTest` disabled | Business invoice lifecycle is not verified by CI |
+| `SubscriptionServiceTest` empty | Subscription lifecycle relies on integration tests only |
+| No signed webhook tenant/replay tests | Webhook tenant routing and idempotency are unverified end-to-end |
+| No RBAC/cross-tenant API tests | Authorization regressions could pass CI |
+| `ArchitectureRulesTest` placeholder | Layering rules are not enforced |
+| No load/soak/chaos tests | No performance or resilience evidence |
+
+These gaps are tracked in `docs/00-overview/PROJECT_SUMMARY.md` and must not be reported as
+passing tests.
+
+## Local commands
+
+```bash
+# Compile main and test sources without running tests
+MAVEN_OPTS="-Xmx512m" ./mvnw -o -q -DskipTests test-compile
+
+# Targeted unit tests (no Docker)
+MAVEN_OPTS="-Xmx512m" ./mvnw -o -B -Dtest=SignupServiceTest,QuartzProductionSchemaTest,CookieConfigurationTest,ProrationServiceTest,JwtAuthenticationFilterTest test
+
+# Full suite (Docker required: Testcontainers)
+./mvnw verify
+
+# Coverage report only
+./mvnw jacoco:report
+```
