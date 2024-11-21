@@ -1,0 +1,143 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'hardening/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build, test and coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # Testcontainers 1.20 defaults to a Docker API version that the
+      # GitHub-hosted daemon rejects (minimum 1.40).
+      DOCKER_API_VERSION: "1.43"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # Spotless uses origin/main as its ratchet baseline.
+          fetch-depth: 0
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+
+      - name: Compile
+        run: ./mvnw -B -ntp -DskipTests test-compile
+
+      - name: Spotless style check
+        run: ./mvnw -B -ntp spotless:check
+
+      - name: Documentation and naming guards
+        # Fail fast on legacy names, stale schema examples or wrong migration/claim counts.
+        run: ./mvnw -B -ntp -Dtest=LegacyNamingGuardTest,DocumentationConsistencyTest test
+
+      - name: Test with Testcontainers and verify coverage
+        # Docker is available on ubuntu-latest; TestContainersInitializer starts
+        # PostgreSQL 16 and Redis 7. `verify` also runs the JaCoCo check.
+        run: ./mvnw -B -ntp verify
+
+      - name: Upload JaCoCo report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco-report
+          path: target/site/jacoco
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-reports
+          path: target/surefire-reports
+          if-no-files-found: warn
+          retention-days: 14
+
+  docker-image:
+    name: Docker image build and smoke check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: build
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build image
+        # No registry login and no deployment: this only proves the Dockerfile
+        # still produces a runnable image from the current sources.
+        run: docker build --tag billforge:ci .
+
+      - name: Smoke-check image contract
+        # Runs without PostgreSQL/Redis: verify the jar is present and the
+        # process would start as the non-root runtime user.
+        run: |
+          docker run --rm --entrypoint sh billforge:ci -c '
+            set -e;
+            test "$(id -u)" = "10001";
+            test -f /app/app.jar
+          '
+
+      - name: Validate Compose file
+        env:
+          POSTGRES_PASSWORD: ci-only-password
+          STRIPE_PUBLISHABLE_KEY: pk_test_ci
+          STRIPE_SECRET_KEY: sk_test_ci
+          STRIPE_WEBHOOK_SECRET: whsec_ci
+          JWT_SECRET: ci-only-jwt-secret
+        run: docker compose config --quiet
+
+  security:
+    name: Security scans
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Gitleaks secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+
+      - name: Trivy filesystem and dependency scan
+        uses: aquasecurity/trivy-action@0.35.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: sarif
+          output: trivy-results.sarif
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          # Report-only until findings are triaged; the SARIF is published to
+          # the repository security tab. Raise exit-code to 1 after triage.
+          exit-code: "0"
+
+      - name: Upload Trivy SARIF
+        if: always() && hashFiles('trivy-results.sarif') != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-results.sarif
