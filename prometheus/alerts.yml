@@ -1,0 +1,128 @@
+groups:
+  - name: billforge-outbox
+    rules:
+      - alert: BillforgeOutboxDeadLetter
+        expr: increase(billforge_outbox_events_total{outcome="dead_letter"}[10m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Outbox event dead-lettered"
+          description: "At least one outbox event exhausted its delivery attempts in the last 10 minutes."
+
+      - alert: BillforgeOutboxDeliveryFailures
+        expr: sum by (consumer) (rate(billforge_outbox_deliveries_total{outcome="failed"}[5m])) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Outbox delivery failures are sustained"
+          description: "Failed outbox deliveries/{{ $labels.consumer }} > 0.05/s for 10m."
+
+      - alert: BillforgeOutboxBacklogHigh
+        expr: billforge_outbox_backlog > 100
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Outbox backlog above 100 events"
+          description: "{{ $value }} outbox events are pending across the tenant schemas."
+
+      - alert: BillforgeOutboxProcessingStalled
+        expr: |
+          billforge_outbox_backlog > 0
+          and on()
+          sum(rate(billforge_outbox_events_total{outcome=~"processed|retry|dead_letter"}[15m])) == 0
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Outbox processor is not completing events"
+          description: "The backlog is non-zero but no processed/retry/dead-letter outcomes appeared for 15m."
+
+  - name: billforge-billing
+    rules:
+      - alert: BillforgeUpgradeCompletionRateLow
+        expr: |
+          (
+            sum(rate(billforge_billing_upgrades_completed_total[1h]))
+            /
+            clamp_min(sum(rate(billforge_billing_upgrades_initiated_total[1h])), 0.0001)
+          ) < 0.8
+          and on()
+          sum(rate(billforge_billing_upgrades_initiated_total[1h])) > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Upgrade completion rate below 80%"
+          description: "Only {{ $value | humanizePercentage }} of initiated upgrades completed in the last hour."
+
+      - alert: BillforgeInvoiceGenerationStalled
+        expr: |
+          sum(increase(billforge_billing_invoices_generated_total[26h])) == 0
+          and on()
+          (time() - process_start_time_seconds > 93600)
+        labels:
+          severity: warning
+        annotations:
+          summary: "No invoices generated in 26h"
+          description: "The billing-cycle job should generate invoices daily; verify the scheduler and job logs."
+
+  - name: billforge-payments
+    rules:
+      - alert: BillforgePaymentFailureRateHigh
+        expr: |
+          (
+            sum(rate(billforge_payments_total{operation="capture",outcome="failed"}[10m]))
+            /
+            clamp_min(sum(rate(billforge_payments_total{operation="capture"}[10m])), 0.0001)
+          ) > 0.1
+          and on()
+          sum(rate(billforge_payments_total{operation="capture"}[10m])) > 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Stripe payment capture failure rate above 10%"
+          description: "Captured-payment failures are {{ $value | humanizePercentage }} over 10m."
+
+      - alert: BillforgeWebhookFailureSpike
+        expr: increase(billforge_webhooks_total{outcome="failed"}[10m]) > 5
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Stripe webhook failures"
+          description: "More than 5 webhook deliveries failed in 10m; Stripe will retry. Check signature secret and tenant routing."
+
+      - alert: BillforgeWebhookReplaySpike
+        expr: increase(billforge_webhooks_total{outcome="duplicate"}[10m]) > 50
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High Stripe webhook replay volume"
+          description: "Duplicate webhook deliveries are unusually high; check Stripe retry state and endpoint latency."
+
+  - name: billforge-platform
+    rules:
+      - alert: BillforgeHikariPoolSaturated
+        expr: hikaricp_connections_active / clamp_min(hikaricp_connections_max, 1) > 0.9
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Database connection pool above 90%"
+          description: "HikariCP active connections are above 90% of the configured maximum."
+
+      - alert: BillforgeJvmHeapHigh
+        expr: |
+          sum(jvm_memory_used_bytes{area="heap"})
+          /
+          clamp_min(sum(jvm_memory_max_bytes{area="heap"}), 1) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "JVM heap above 90%"
+          description: "Heap usage is above 90% for 10m; inspect GC and memory pressure."
